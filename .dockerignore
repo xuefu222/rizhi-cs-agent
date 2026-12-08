@@ -1,0 +1,15 @@
+.git
+.venv
+.env
+.env.*
+__pycache__
+**/__pycache__
+.pytest_cache
+logs
+reports
+models
+*.egg-info
+data/web_*.sqlite
+data/*-wal
+data/*-shm
+

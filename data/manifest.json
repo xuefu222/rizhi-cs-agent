@@ -1,0 +1,11 @@
+{
+  "files": {
+    "golden300.jsonl": "ffd09774471aa665c382fff2b0dff346fea1a76f1a9acd8ec089c7638dab9b80",
+    "human_review60.jsonl": "52356de3d3b590c08f02f5e10f51758b3b83b52f9634fd7fc343f5aabf84043b",
+    "safety_controls50.jsonl": "e465adc6693c2bc22213fd190f94d6bd21e39b85947159db639b9bcaddbf313e"
+  },
+  "rows": 300,
+  "unique_questions": 192,
+  "source": "synthetic templates; repeated semantic variants are not independent real-user examples",
+  "seed": 20261206
+}
