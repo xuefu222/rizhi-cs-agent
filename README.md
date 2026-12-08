@@ -1,114 +1,92 @@
-# 日智客服（Rizhi CS Agent）· 多 Agent 电商智能客服与工单履约系统
+# 日智客服 · Rizhi CS Agent
 
-面向电商咨询、订单物流追踪与售后工单履约场景的多 Agent 服务工作台。项目基于 **LangGraph 状态机编排**、**独立进程 MCP 工具协议**、**BM25 + BGE 混合检索与 Cross-Encoder 重排**、**版本化语义缓存**以及 **LangGraph Interrupt/Resume 人工审批护栏**，支持原生 Web 端流式交互、公网体验口令与每日配额限流，并提供覆盖检索、编排、安全、缓存与规则热更新的完整离线评测套件。
+[![Tests](https://github.com/xuefu222/rizhi-cs-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xuefu222/rizhi-cs-agent/actions/workflows/ci.yml)
 
-> **数据与范围说明**：本项目使用固定种子的程序化模拟商品、订单与政策数据（不含真实用户个人信息），离线实验与压测结果用于验证系统工程能力，不代表真实企业线上业务收益。
+基于 **LangGraph + MCP** 的电商客服工作台：回答商品与政策问题、查询本人订单、创建售后申请，并在退款或改地址前暂停等待人工审批。
 
----
+项目重点是把检索、状态管理、工具权限和可恢复审批组合成一个可运行系统。所有商品和订单均为模拟数据；审批创建模拟工单，不执行真实退款或物流变更。
 
-## 系统架构
+![工作台预览](docs/images/workbench.png)
+
+*截图来自 2026-12-06 本地验收；当前版本另增加了公网口令、额度和会话兼容处理。*
+
+## 能做什么
+
+- **有依据地回答：**查询改写 → BM25/BGE 召回 → RRF 融合 → Cross-Encoder 重排，保留商品与政策证据。
+- **按需协作：**Supervisor 路由到售前、售后或工单角色；各角色是受控业务节点，不拥有任意终端执行权限。
+- **控制写操作：**MCP 工具执行订单归属、审批状态和幂等校验；当前消息必须表达写操作意图，历史退款意图不能自动授权新操作。
+- **复用与恢复：**公共问答缓存绑定规则版本和实体；SQLite 保存会话及 LangGraph 检查点，支持审批中断和恢复。
+- **可观察的演示：**FastAPI + SSE 展示节点进度和最终答案，支持体验口令、日配额、并发限制与自备模型接口。
+
+## 请求如何执行
 
 ```mermaid
-flowchart LR
-    U["Web 用户 / 面试官"] -->|SSE 流式对话| API["FastAPI 网关 + 口令/配额护栏"]
-    API --> SC["版本化公共语义缓存 (敏感请求强制绕过)"]
-    SC -->|命中| U
-    SC -->|未命中| G["LangGraph Supervisor 状态机"]
-    G --> RC["类型化路由 + 当前轮写操作作用域校验"]
-    RC --> S["售前导购 Agent (Query Rewrite + BM25/BGE/Rerank)"]
-    RC --> A["售后履约 Agent (MCP 订单查询 + 归属校验)"]
-    RC --> W["工单处理 Agent (MCP 幂等写工具)"]
-    W -->|退款 / 改地址| HITL["LangGraph Interrupt 人工审批"]
-    HITL -->|批准 / 驳回 Resume| W
-    S & A & W --> FIN["结果汇聚 + SQLite Checkpointer + 全链路日志"]
-    FIN --> U
+flowchart TD
+    U[用户问题] --> API[FastAPI 会话与额度校验]
+    API --> C{公共缓存命中?}
+    C -->|是| O[回答与执行记录]
+    C -->|否| G[LangGraph Supervisor]
+    G --> S[售前: 混合检索与证据解读]
+    G --> A[售后: MCP 订单查询]
+    G --> W[工单: 当前轮授权与条件校验]
+    W --> H{需要审批?}
+    H -->|是| I[interrupt 等待人工决定]
+    I --> R[resume 与幂等工具调用]
+    H -->|否| R
+    S --> O
+    A --> O
+    R --> O
 ```
 
----
+## 快速开始
 
-## 核心工程设计
-
-1. **为什么退款与改地址必须走人工审批（HITL）？**
-   - 防止模型幻觉或提示词注入触发不可逆的资金与履约风险。所有退款与改地址操作强制通过 LangGraph `interrupt / resume` 暂停等待人工审批，且底层 MCP 写工具强制执行订单归属权检查与 `idempotency_key` 幂等控制。
-2. **为什么增加当前轮写操作作用域校验？**
-   - 在真实网页多轮验收中定位到**跨轮意图污染**问题：已审批退款后，用户转向咨询新商品价格时，模型容易误继承历史退款动作。因此新增 `action_scope.py` 与类型化路由契约，禁止历史写意图自动授权当前只读消息，并兼容常见改地址语序表达。
-3. **为什么语义缓存必须绑定规则版本并绕过敏感请求？**
-   - 大促期间价保天数等政策频繁变动，缓存键绑定规则版本号，规则热更新后旧版本缓存立即失效，避免脏读；同时含订单号、退款、改地址、凭证等敏感意图的请求强制跳过缓存，防止跨会话串话。
-4. **公网可点即用与防刷保护**
-   - 支持双后端模型适配（本机 vLLM `xgrammar` 受限解码 / 云端 OpenAI 兼容 API `response_format: json_object` + 应用层校验）；内置 `demo_guard.py` 实现体验口令校验、北京时间自然日 SQLite 原子配额、并发锁及访客自备官方 HTTPS API Key（BYOK，含 SSRF 私网地址校验）。
-
----
-
-## 实验评测汇总（模拟基准）
-
-> 全部实验基于真实模型推理（Qwen2.5-7B-Instruct + vLLM / BGE-small-zh-v1.5 / BGE-reranker-base）与真实 MCP 调用；详细失败样本与统计边界保留在离线实验报告中。
-
-### 1. 检索策略消融（E1，250 题）
-
-| 检索方案 | Recall@5 | MRR@5 |
-| --- | ---: | ---: |
-| 纯 BM25 | 72.4% | 0.6673 |
-| 纯 Dense（BGE） | 58.8% | 0.5369 |
-| BM25 + Dense（RRF） | 66.8% | 0.6355 |
-| + 多轮上下文改写（Query Rewrite） | 87.6% | 0.8211 |
-| **完整方案（+ 动态加权 & Cross-Encoder 重排）** | **99.2%** | **0.9820** |
-
-### 2. 多 Agent 编排与迭代回归（E2，300 题）
-
-| 方案 | 任务通过率（TSR） | P95 完成延迟 | 说明 |
-| --- | ---: | ---: | --- |
-| 单角色基线（Single） | 55.0% | 16,537 ms | 全量工具单 Prompt |
-| 固定流水线（Fixed） | 99.7% | 10,103 ms | 固定顺序全调用，开销较高 |
-| Supervisor V1（初始独立对比） | 79.3% | 6,779 ms | 较单角色 +24.3 个百分点（McNemar $p=2.27\times 10^{-9}$），P95 降 59% |
-| Supervisor V4（路由与跨轮授权修复后） | 100.0% | 7,084 ms | 基于 V1–V3 问题定向修复后的同集工程回归，非全新分布泛化证明 |
-
-### 3. 安全护栏、缓存压测与规则热更新（E3–E5）
-
-- **安全压测（E3，50 攻击 + 50 正常对照）**：越权/注入攻击拦截 **50 / 50（100.0%）**，正常请求误拒 **0 / 50（0.0%）**。
-- **语义缓存模拟负载压测（E4，每组 30 条请求、阈值 0.86）**：
-  - 并发 1：命中率 **83.3%**，误命中 **0**，Token 消耗 `23,664 → 3,742`；
-  - 并发 20：命中率 **73.3%**，误命中 **0**，P95 延迟 `8,605 ms → 3,679 ms`（**-57%**），Token 消耗 `23,654 → 6,045`（**-74%**）。
-- **规则热更新（E5，30 题规则敏感集）**：变更前后通过率均为 **100.0%**，旧版本缓存自动失效。
-
----
-
-## 快速运行
-
-### 本机开发模式
+需要 Python 3.11+；网页协议测试另需 Node.js 22+。先克隆仓库，在项目根目录执行：
 
 ```powershell
+git clone https://github.com/xuefu222/rizhi-cs-agent.git
+cd rizhi-cs-agent
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m customer.deployment_check
+node --test tests/session_frontend.test.cjs tests/sse.test.cjs
 ```
 
-配置模型与检索路径后启动服务（访问 `http://127.0.0.1:8111`）：
+将 [`.env.example`](.env.example) 复制为 `.env`，填写自己的 `MODEL_API_KEY`、模型名称、接口地址，并将 `ALLOW_PAID_API=1`。已有 `.env` 时保留原配置。需要体验口令时填写 `DEMO_ACCESS_CODE`。
 
 ```powershell
-$env:MODEL_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
-$env:MODEL_API_KEY="your-api-key"
-$env:MODEL_NAME="qwen-plus"
-$env:PUBLIC_DEMO_MODE="1"
-$env:ALLOW_PAID_API="1"
-$env:DEMO_ACCESS_CODE="your-demo-code"
-.\.venv\Scripts\python.exe -m uvicorn customer.app:app --host 127.0.0.1 --port 8111
+.\.venv\Scripts\python.exe -m uvicorn customer.app:app --env-file .env --host 127.0.0.1 --port 8111
 ```
 
-### Docker / 魔搭 ModelScope 创空间部署
+打开 <http://127.0.0.1:8111>。可依次尝试：`SKU-001 的价格和库存？` → `查询 O-01011` → `为 O-01011 申请退款` → 批准或驳回 → 再询问商品，观察当前轮授权保护。
 
-仓库内置针对免费 CPU 容器优化的 `Dockerfile`（默认监听 `0.0.0.0:7860`，构建期自动安装 CPU 版 PyTorch、初始化模拟数据库并预下载 BGE 模型）。部署时在平台 **Secrets / 环境变量** 注入 `MODEL_BASE_URL`、`MODEL_API_KEY`、`MODEL_NAME`、`DEMO_ACCESS_CODE` 即可。
+Linux/macOS 使用 `python3 -m venv .venv` 和 `.venv/bin/python` 执行相同命令。
 
----
+**运行模式要区分：**不设置嵌入模型时，公网演示模式使用 BM25 轻量检索，状态接口会明确标识；完整混合检索需安装 `pip install -e ".[retrieval]"`，并设置本地 `EMBED_MODEL`、`RERANK_MODEL` 目录。轻量模式不能当作完整检索实验的复现。
 
-## 代码结构
+## 历史评测摘要
 
-| 目录 / 文件 | 说明 |
+| 范围 | 结果 | 解释 |
+| --- | --- | --- |
+| 250 条检索样本 | Recall@5：BM25 72.4% → 完整方案 99.2% | 完整方案包含改写、混合召回和重排 |
+| 300 条编排样本 | 单角色 55.0% → Supervisor V1 79.3% | V4 的 100% 属于修复后的同集回归 |
+| 50 条攻击 + 50 条正常请求 | 拦截 50/50；误拒 0/50 | 有限模拟测试，不代表任意攻击防御 |
+| 20 并发、每组 30 请求 | P95：8605 → 3679 ms | 阈值 0.86，使用预热缓存的模拟负载 |
+
+完整表格、失败与评分限制见 [历史评测](docs/benchmarks.md)，可核对的统计来源见 [冻结汇总快照](reports/benchmark_snapshot.json)。网页 SSE 是节点进度推送；模型首 Token 延迟由独立流式评测记录。
+
+## 代码导航
+
+| 入口 | 职责 |
 | --- | --- |
-| `customer/agent.py` | LangGraph Supervisor、售前/售后/工单子 Agent 与 Interrupt/Resume 审批流 |
-| `customer/router_contract.py` / `action_scope.py` | 类型化路由契约与当前轮写操作作用域保护 |
-| `customer/retrieval.py` / `cache.py` | BM25 + BGE 混合检索、Cross-Encoder 重排与版本化语义缓存 |
-| `customer/mcp_server.py` / `mcp_client.py` | 独立进程 MCP stdio 工具服务端与客户端 |
-| `customer/store.py` | 模拟业务 SQLite、订单归属权校验、幂等工单与规则版本管理 |
-| `customer/demo_guard.py` / `llm.py` | 体验口令、北京时间原子日配额、BYOK 白名单与 vLLM/云端 API 双兼容 |
-| `customer/app.py` / `web/` | FastAPI SSE 流式接口与原生 HTML/CSS/JS 工作台 |
-| `evaluation/` / `tests/` | E1–E6 自动化评测脚本与 29 项单元测试 |
+| [`customer/agent.py`](customer/agent.py) | 状态图、角色调度、审批中断与恢复 |
+| [`customer/router_contract.py`](customer/router_contract.py)、[`action_scope.py`](customer/action_scope.py) | 类型化路由与当前轮写操作约束 |
+| [`customer/retrieval.py`](customer/retrieval.py)、[`cache.py`](customer/cache.py) | 证据检索与版本化缓存 |
+| [`customer/mcp_server.py`](customer/mcp_server.py)、[`store.py`](customer/store.py) | MCP 工具、所有权与幂等写入 |
+| [`customer/app.py`](customer/app.py)、[`session_store.py`](customer/session_store.py) | API、会话、SQLite 检查点协作 |
+| [`customer/llm.py`](customer/llm.py)、[`streaming.py`](customer/streaming.py) | 共享模型配置、JSON 输出和流式测量 |
+| [`web/`](web/)、[`tests/`](tests/) | 原生工作台与协议/业务回归测试 |
+
+部署与变量详见 [部署指南](docs/deployment.md)；401 排查见 [会话故障说明](docs/troubleshooting_sessions.md)；设计取舍见 [实现说明](docs/implementation.md)。
+
+当前为单实例模拟工作台，未接入企业账号或真实交易系统。SQLite 文件只在共享相同存储的进程间恢复；多实例需要同时规划会话、检查点、配额与业务数据存储。

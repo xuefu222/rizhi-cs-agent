@@ -32,7 +32,7 @@ function page(chatResponse) {
     if (url === '/approve') return json({ answer: 'approval done' });
     throw new Error(`Unexpected endpoint ${url}`);
   };
-  const context = vm.createContext({ document, fetch, TextDecoder, console });
+  const context = vm.createContext({ document, fetch, TextDecoder, console, readSSE: require("../web/sse.js").readSSE });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/app.js'), 'utf8'), context);
   return { document, calls, ready: () => new Promise(resolve => setImmediate(resolve)) };
 }

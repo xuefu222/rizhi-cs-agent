@@ -44,9 +44,14 @@ async def lifespan(app):
     store.init()
     ckpt = _checkpoint_path()
     ckpt.parent.mkdir(parents=True, exist_ok=True)
-    async with tools_session("customer.mcp_server") as session, AsyncSqliteSaver.from_conn_string(str(ckpt)) as saver:
+    async with (
+        tools_session("customer.mcp_server") as session,
+        AsyncSqliteSaver.from_conn_string(str(ckpt)) as saver,
+    ):
         app.state.retriever = Retriever()
-        app.state.cache = SemanticCache(app.state.retriever, os.getenv("CACHE_MODE", "semantic"))
+        app.state.cache = SemanticCache(
+            app.state.retriever, os.getenv("CACHE_MODE", "semantic")
+        )
         app.state.graph = make_graph(session, app.state.retriever, saver)
         yield
 
@@ -57,7 +62,10 @@ app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation_error(request, exc):
-    return JSONResponse(status_code=422, content={"detail": "请求参数格式不正确，请检查输入内容与接口配置。"})
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "请求参数格式不正确，请检查输入内容与接口配置。"},
+    )
 
 
 @app.get("/")
@@ -67,18 +75,26 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "scope": "synthetic demonstration", "public_mode": demo_guard.public_mode()}
+    return {
+        "ok": True,
+        "scope": "synthetic demonstration",
+        "public_mode": demo_guard.public_mode(),
+    }
 
 
 @app.get("/demo/status")
 def demo_status():
-    quota = demo_guard.Quota().status() if demo_guard.public_mode() else {
-        "day": None,
-        "timezone": "Asia/Shanghai",
-        "used": 0,
-        "limit": 0,
-        "remaining": 0,
-    }
+    quota = (
+        demo_guard.Quota().status()
+        if demo_guard.public_mode()
+        else {
+            "day": None,
+            "timezone": "Asia/Shanghai",
+            "used": 0,
+            "limit": 0,
+            "remaining": 0,
+        }
+    )
     return {
         **quota,
         "public_mode": demo_guard.public_mode(),
@@ -86,9 +102,9 @@ def demo_status():
         "server_available": demo_guard.server_ready(),
         "allowed_base_urls": demo_guard.allowed_base_urls(),
         "model_name": os.getenv("MODEL_NAME", "qwen-plus"),
-        "retrieval_mode": "hybrid_rerank" if (os.getenv("EMBED_MODEL") and os.getenv("RERANK_MODEL")) else (
-            "hybrid_dense" if os.getenv("EMBED_MODEL") else "bm25_light"
-        ),
+        "retrieval_mode": "hybrid_rerank"
+        if (os.getenv("EMBED_MODEL") and os.getenv("RERANK_MODEL"))
+        else ("hybrid_dense" if os.getenv("EMBED_MODEL") else "bm25_light"),
     }
 
 
@@ -96,10 +112,18 @@ def demo_status():
 def create_session(response: Response):
     token = SessionStore().create()
     response.headers["Cache-Control"] = "no-store"
-    return {"session_token": token, "user_id": "u-01", "scope": "模拟用户；不含真实客户信息"}
+    return {
+        "session_token": token,
+        "user_id": "u-01",
+        "scope": "模拟用户；不含真实客户信息",
+    }
 
 
-def user(authorization: str | None, session_token: str = "", x_session_token: str | None = None) -> dict:
+def user(
+    authorization: str | None,
+    session_token: str = "",
+    x_session_token: str | None = None,
+) -> dict:
     def denied(code, message):
         # Do not log credential values, headers, request bodies or URL tokens.
         logger.warning("session_auth_failed reason=%s pid=%s", code, os.getpid())
@@ -156,7 +180,9 @@ def change_policy(
 ):
     code = body.access_code.get_secret_value() or (x_access_code or "")
     try:
-        demo_guard.verify_action_auth(admin_token=x_admin_token or "", access_code=code, provider=body.provider)
+        demo_guard.verify_action_auth(
+            admin_token=x_admin_token or "", access_code=code, provider=body.provider
+        )
     except demo_guard.DemoDenied as exc:
         raise HTTPException(exc.status, exc.message) from None
     try:
@@ -172,8 +198,12 @@ async def chat(
     x_access_code: str | None = Header(None),
     x_session_token: str | None = Header(None),
 ):
-    session = user(authorization, body.session_token.get_secret_value(), x_session_token)
-    existing = await app.state.graph.aget_state({"configurable": {"thread_id": session["thread"]}})
+    session = user(
+        authorization, body.session_token.get_secret_value(), x_session_token
+    )
+    existing = await app.state.graph.aget_state(
+        {"configurable": {"thread_id": session["thread"]}}
+    )
     if existing.next:
         raise HTTPException(409, "请先批准或驳回待审批申请，再提交新问题")
 
@@ -196,20 +226,27 @@ async def chat(
             with demo_guard.use_provider(visitor):
                 query = rewrite(body.question, session["history"])
                 version = store.policy()["version"]
-                private_context = any(re.search(r"O-\d{5}", m["content"]) for m in session["history"][-10:])
+                private_context = any(
+                    re.search(r"O-\d{5}", m["content"])
+                    for m in session["history"][-10:]
+                )
                 hit = None if private_context else app.state.cache.get(query, version)
                 if hit:
                     SessionStore().append_turn(session, body.question, hit["answer"])
-                    yield "data: " + json.dumps(
-                        {
-                            "stage": "answer",
-                            "answer": hit["answer"],
-                            "cache_hit": True,
-                            "cache_score": hit["score"],
-                            "latency_ms": (time.perf_counter() - start) * 1000,
-                        },
-                        ensure_ascii=False,
-                    ) + "\n\n"
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "stage": "answer",
+                                "answer": hit["answer"],
+                                "cache_hit": True,
+                                "cache_score": hit["score"],
+                                "latency_ms": (time.perf_counter() - start) * 1000,
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
+                    )
                     return
                 inputs = {
                     "question": body.question,
@@ -217,45 +254,87 @@ async def chat(
                     "user_id": session["user_id"],
                     "task_id": uuid4().hex,
                 }
-                config = {"configurable": {"thread_id": session["thread"]}, "recursion_limit": 20}
-                async for update in app.state.graph.astream(inputs, config, stream_mode="updates"):
+                config = {
+                    "configurable": {"thread_id": session["thread"]},
+                    "recursion_limit": 20,
+                }
+                async for update in app.state.graph.astream(
+                    inputs, config, stream_mode="updates"
+                ):
                     if "__interrupt__" in update:
-                        yield "data: " + json.dumps(
-                            {"stage": "approval", "payload": update["__interrupt__"][0].value},
-                            ensure_ascii=False,
-                        ) + "\n\n"
+                        yield (
+                            "data: "
+                            + json.dumps(
+                                {
+                                    "stage": "approval",
+                                    "payload": update["__interrupt__"][0].value,
+                                },
+                                ensure_ascii=False,
+                            )
+                            + "\n\n"
+                        )
                     else:
                         for node, value in update.items():
-                            yield "data: " + json.dumps(
-                                {"stage": node, "trace": value.get("trace", [])[-1:]},
-                                ensure_ascii=False,
-                            ) + "\n\n"
-                            if "answer" in value:
-                                answer = value["answer"]
-                                if value.get("status") == "completed" and not private_context:
-                                    app.state.cache.put(query, version, answer)
-                                SessionStore().append_turn(session, body.question, answer)
-                                yield "data: " + json.dumps(
+                            yield (
+                                "data: "
+                                + json.dumps(
                                     {
-                                        "stage": "answer",
-                                        "answer": answer,
-                                        "cache_hit": False,
-                                        "latency_ms": (time.perf_counter() - start) * 1000,
+                                        "stage": node,
+                                        "trace": value.get("trace", [])[-1:],
                                     },
                                     ensure_ascii=False,
-                                ) + "\n\n"
+                                )
+                                + "\n\n"
+                            )
+                            if "answer" in value:
+                                answer = value["answer"]
+                                if (
+                                    value.get("status") == "completed"
+                                    and not private_context
+                                ):
+                                    app.state.cache.put(query, version, answer)
+                                SessionStore().append_turn(
+                                    session, body.question, answer
+                                )
+                                yield (
+                                    "data: "
+                                    + json.dumps(
+                                        {
+                                            "stage": "answer",
+                                            "answer": answer,
+                                            "cache_hit": False,
+                                            "latency_ms": (time.perf_counter() - start)
+                                            * 1000,
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                    + "\n\n"
+                                )
                 snapshot = await app.state.graph.aget_state(config)
                 append_jsonl(
                     _trace_path(),
-                    {"thread": session["thread"], "state": snapshot.values, "latency_ms": (time.perf_counter() - start) * 1000},
+                    {
+                        "thread": session["thread"],
+                        "state": snapshot.values,
+                        "latency_ms": (time.perf_counter() - start) * 1000,
+                    },
                 )
         except Exception as exc:
-            yield "data: " + json.dumps({"stage": "error", "message": "执行未完成：" + type(exc).__name__}, ensure_ascii=False) + "\n\n"
+            yield (
+                "data: "
+                + json.dumps(
+                    {"stage": "error", "message": "执行未完成：" + type(exc).__name__},
+                    ensure_ascii=False,
+                )
+                + "\n\n"
+            )
         finally:
             if quota is not None and lease is not None:
                 quota.release(lease)
 
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    return StreamingResponse(
+        events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @app.post("/approve")
@@ -266,10 +345,14 @@ async def approve(
     x_access_code: str | None = Header(None),
     x_session_token: str | None = Header(None),
 ):
-    session = user(authorization, body.session_token.get_secret_value(), x_session_token)
+    session = user(
+        authorization, body.session_token.get_secret_value(), x_session_token
+    )
     code = body.access_code.get_secret_value() or (x_access_code or "")
     try:
-        demo_guard.verify_action_auth(admin_token=x_admin_token or "", access_code=code, provider=body.provider)
+        demo_guard.verify_action_auth(
+            admin_token=x_admin_token or "", access_code=code, provider=body.provider
+        )
     except demo_guard.DemoDenied as exc:
         raise HTTPException(exc.status, exc.message) from None
     config = {"configurable": {"thread_id": session["thread"]}, "recursion_limit": 20}
@@ -285,7 +368,11 @@ async def approve(
             raise HTTPException(exc.status, exc.message) from None
 
     with demo_guard.use_provider(visitor):
-        output = await app.state.graph.ainvoke(Command(resume={"approved": body.approved}), config)
+        output = await app.state.graph.ainvoke(
+            Command(resume={"approved": body.approved}), config
+        )
     if output.get("answer"):
-        SessionStore().append_turn(session, snapshot.values.get("question", ""), output["answer"])
+        SessionStore().append_turn(
+            session, snapshot.values.get("question", ""), output["answer"]
+        )
     return output

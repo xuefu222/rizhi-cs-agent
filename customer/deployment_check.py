@@ -3,6 +3,7 @@
 Run with ``python -m customer.deployment_check``. Uses a temporary synthetic
 database and real stdio transport; no model, API key, or network is needed.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +16,10 @@ from tempfile import TemporaryDirectory
 
 EXPECTED_MCP_VERSION = "1.30.0"
 EXPECTED_TOOLS = {
-    "get_order", "get_product", "create_delay_ticket", "submit_approved_request",
+    "get_order",
+    "get_product",
+    "create_delay_ticket",
+    "submit_approved_request",
 }
 
 

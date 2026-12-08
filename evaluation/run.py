@@ -33,7 +33,7 @@ async def batch(cases,architecture,retriever,output,concurrency=4):
         "dataset_sha256":hashlib.sha256(json.dumps(cases,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),
         "source_sha256":{n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in ("customer/agent.py","customer/retrieval.py","evaluation/baseline.py")}}
     metadata=path.with_suffix(".meta.json")
-    if metadata.exists() and json.loads(metadata.read_text())!=fingerprint:raise ValueError("Experiment changed; use a new output directory")
+    if metadata.exists() and json.loads(metadata.read_text(encoding="utf-8"))!=fingerprint:raise ValueError("Experiment changed; use a new output directory")
     if path.exists() and not metadata.exists():raise ValueError("Existing experiment lacks fingerprint")
     dump(metadata,fingerprint)
     async with tools_session("customer.mcp_server") as session:

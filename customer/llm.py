@@ -1,4 +1,5 @@
 """Real OpenAI-compatible model calls. Supports both local vLLM (xgrammar) and cloud APIs."""
+
 import hashlib
 import json
 import os
@@ -6,7 +7,7 @@ import time
 from urllib.parse import urlsplit
 import httpx
 from .decoder_schema import decoder_schema
-from .demo_guard import current_provider, public_mode
+from .demo_guard import current_provider
 
 
 def parse_json(text):
@@ -31,13 +32,22 @@ def _use_vllm_guided(url: str) -> bool:
     return urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
 
 
-async def complete(system, prompt, max_tokens=1536, schema=None, temperature=0, seed=42, model=None):
+def build_request(
+    system, prompt, max_tokens=1536, schema=None, temperature=0, seed=42, model=None
+):
+    """Share credentials and model/schema settings between regular and SSE calls."""
     visitor = current_provider()
-    url = (visitor.base_url if visitor else os.getenv("MODEL_BASE_URL", "http://127.0.0.1:8100/v1")).rstrip("/")
+    url = (
+        visitor.base_url
+        if visitor
+        else os.getenv("MODEL_BASE_URL", "http://127.0.0.1:8100/v1")
+    ).rstrip("/")
     api_key = visitor.api_key if visitor else os.getenv("MODEL_API_KEY", "local-demo")
-    chosen_model = visitor.model if visitor else (model or os.getenv("MODEL_NAME", "qwen-base"))
+    chosen_model = (
+        visitor.model if visitor else (model or os.getenv("MODEL_NAME", "qwen-base"))
+    )
     is_local = urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
-    if not is_local and visitor is None and os.getenv("ALLOW_PAID_API") != "1" and not public_mode():
+    if not is_local and visitor is None and os.getenv("ALLOW_PAID_API") != "1":
         raise RuntimeError("Paid model endpoints disabled by experiment budget")
 
     sys_content = system
@@ -47,7 +57,10 @@ async def complete(system, prompt, max_tokens=1536, schema=None, temperature=0, 
 
     body = {
         "model": chosen_model,
-        "messages": [{"role": "system", "content": sys_content}, {"role": "user", "content": prompt}],
+        "messages": [
+            {"role": "system", "content": sys_content},
+            {"role": "user", "content": prompt},
+        ],
         "max_tokens": max_tokens,
         "temperature": temperature,
     }
@@ -59,11 +72,22 @@ async def complete(system, prompt, max_tokens=1536, schema=None, temperature=0, 
     elif schema:
         body["response_format"] = {"type": "json_object"}
 
+    return url + "/chat/completions", {"Authorization": "Bearer " + api_key}, body
+
+
+async def complete(
+    system, prompt, max_tokens=1536, schema=None, temperature=0, seed=42, model=None
+):
+    endpoint, headers, body = build_request(
+        system, prompt, max_tokens, schema, temperature, seed, model
+    )
     started = time.perf_counter()
-    async with httpx.AsyncClient(timeout=180, trust_env=False, follow_redirects=False) as client:
+    async with httpx.AsyncClient(
+        timeout=180, trust_env=False, follow_redirects=False
+    ) as client:
         response = await client.post(
-            url + "/chat/completions",
-            headers={"Authorization": "Bearer " + api_key},
+            endpoint,
+            headers=headers,
             json=body,
         )
         response.raise_for_status()

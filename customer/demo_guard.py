@@ -88,7 +88,7 @@ def server_ready() -> bool:
     host = urlsplit(url).hostname
     if host in ("127.0.0.1", "localhost", "::1"):
         return True
-    return bool(key)
+    return bool(key) and os.getenv("ALLOW_PAID_API") == "1"
 
 
 def parse_provider(value: dict, resolver=None) -> Provider:

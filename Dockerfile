@@ -24,7 +24,7 @@ COPY web ./web
 # Install CPU-only PyTorch, project deps, initialize synthetic SQLite DB, and pre-download BGE models
 RUN mkdir -p /app/data /app/runtime /app/logs \
     && python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
-    && python -m pip install --no-cache-dir . \
+    && python -m pip install --no-cache-dir ".[retrieval]" \
     && python -m customer.deployment_check \
     && python -c "from customer import store; store.init()" \
     && python -c "from huggingface_hub import snapshot_download; \

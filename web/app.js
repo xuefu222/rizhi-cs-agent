@@ -6,29 +6,6 @@ function apiError(payload, status) {
   return error;
 }
 
-async function readSSE(response, onEvent) {
-  if (!response.ok) {
-    let payload = {};
-    try { payload = await response.json(); } catch {}
-    throw apiError(payload, response.status);
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let pending = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    pending += decoder.decode(value, { stream: true });
-    let end;
-    while ((end = pending.indexOf("\n\n")) >= 0) {
-      const block = pending.slice(0, end);
-      pending = pending.slice(end + 2);
-      const text = block.split("\n").filter(x => x.startsWith("data: ")).map(x => x.slice(6)).join("\n");
-      if (text) onEvent(JSON.parse(text));
-    }
-  }
-}
-
 const $ = id => document.getElementById(id);
 function node(tag, text, cls) {
   const n = document.createElement(tag);

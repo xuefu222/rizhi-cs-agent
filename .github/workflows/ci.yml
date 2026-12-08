@@ -1,0 +1,35 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      ALLOW_PAID_API: "0"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install development dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Python regression tests
+        run: python -m pytest -q
+      - name: Real MCP startup and tool call
+        run: python -m customer.deployment_check
+      - name: Browser protocol tests
+        run: node --test tests/*.test.cjs
+      - name: JavaScript syntax
+        run: node --check web/app.js

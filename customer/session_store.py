@@ -4,6 +4,7 @@ Independent containers still require shared state or a single-replica deployment
 Only token hashes, demo identity, thread ID and bounded chat history are stored;
 provider credentials and access codes must never be passed to this store.
 """
+
 from contextlib import closing
 import hashlib
 import json
@@ -19,8 +20,14 @@ from . import demo_guard
 
 class SessionStore:
     def __init__(self, path=None, *, clock=time.time, ttl_seconds=86400):
-        directory = demo_guard.runtime_dir() if demo_guard.public_mode() else demo_guard.ROOT / "data"
-        self.path = Path(path or os.getenv("DEMO_SESSION_PATH") or directory / "sessions.sqlite")
+        directory = (
+            demo_guard.runtime_dir()
+            if demo_guard.public_mode()
+            else demo_guard.ROOT / "data"
+        )
+        self.path = Path(
+            path or os.getenv("DEMO_SESSION_PATH") or directory / "sessions.sqlite"
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.clock = clock
         self.ttl_seconds = ttl_seconds
@@ -44,8 +51,10 @@ class SessionStore:
         now = self.clock()
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM demo_sessions WHERE expires_at <= ?", (now,))
-            db.execute("INSERT INTO demo_sessions VALUES (?, ?, ?, ?, ?)",
-                       (key, "u-01", uuid4().hex, "[]", now + self.ttl_seconds))
+            db.execute(
+                "INSERT INTO demo_sessions VALUES (?, ?, ?, ?, ?)",
+                (key, "u-01", uuid4().hex, "[]", now + self.ttl_seconds),
+            )
         return token
 
     def load(self, token):
@@ -59,8 +68,12 @@ class SessionStore:
             ).fetchone()
         if row is None:
             return None
-        return {"_key": key, "user_id": row["user_id"], "thread": row["thread"],
-                "history": json.loads(row["history"])}
+        return {
+            "_key": key,
+            "user_id": row["user_id"],
+            "thread": row["thread"],
+            "history": json.loads(row["history"]),
+        }
 
     def append_turn(self, session, question, answer):
         with closing(self.connect()) as db, db:
@@ -71,10 +84,15 @@ class SessionStore:
             ).fetchone()
             if row is None:
                 raise RuntimeError("Session expired before history could be saved")
-            history = (json.loads(row["history"]) + [
-                {"role": "user", "content": question},
-                {"role": "assistant", "content": answer},
-            ])[-20:]
-            db.execute("UPDATE demo_sessions SET history = ? WHERE token_hash = ?",
-                       (json.dumps(history, ensure_ascii=False), session["_key"]))
+            history = (
+                json.loads(row["history"])
+                + [
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": answer},
+                ]
+            )[-20:]
+            db.execute(
+                "UPDATE demo_sessions SET history = ? WHERE token_hash = ?",
+                (json.dumps(history, ensure_ascii=False), session["_key"]),
+            )
         session["history"] = history

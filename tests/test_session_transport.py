@@ -39,6 +39,7 @@ class EmptyCache:
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("PUBLIC_DEMO_MODE", "1")
+    monkeypatch.setenv("ALLOW_PAID_API", "1")  # Fake graph; explicitly enable the test provider.
     monkeypatch.setenv("DEMO_RUNTIME_DIR", str(tmp_path / "runtime"))
     monkeypatch.setenv("DEMO_SESSION_PATH", str(tmp_path / "sessions.sqlite"))
     monkeypatch.setenv("DEMO_QUOTA_PATH", str(tmp_path / "quota.sqlite"))
